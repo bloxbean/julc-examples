@@ -1,0 +1,35 @@
+// Benchmark-only alignment with the current Foundation rules.
+package bench.example.cftemplates.vesting.onchain;
+
+import org.julclang.core.PlutusData;
+import org.julclang.ledger.ScriptContext;
+import org.julclang.ledger.IntervalBoundType;
+import org.julclang.ledger.TxInfo;
+import org.julclang.stdlib.annotation.Entrypoint;
+import org.julclang.stdlib.annotation.SpendingValidator;
+import org.julclang.stdlib.lib.ContextsLib;
+
+import java.math.BigInteger;
+
+@SpendingValidator
+public class AlignedVesting {
+
+    public record VestingDatum(BigInteger lockUntil, byte[] owner, byte[] beneficiary) {}
+
+    @Entrypoint
+    public static boolean validate(VestingDatum datum, PlutusData redeemer, ScriptContext ctx) {
+        TxInfo txInfo = ctx.txInfo();
+
+        boolean ownerSigned = ContextsLib.signedBy(txInfo, datum.owner());
+        if (ownerSigned) return true;
+
+        boolean beneficiarySigned = ContextsLib.signedBy(txInfo, datum.beneficiary());
+        var lower = txInfo.validRange().from();
+        boolean afterLockTime = switch (lower.boundType()) {
+            case IntervalBoundType.Finite f -> lower.isInclusive() ? f.time().compareTo(datum.lockUntil()) > 0 : f.time().compareTo(datum.lockUntil()) >= 0;
+            default -> false;
+        };
+
+        return beneficiarySigned && afterLockTime;
+    }
+}

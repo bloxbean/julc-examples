@@ -1,0 +1,69 @@
+# Foundation replay for JuLC #356
+
+Run `./gradlew test --tests '*FoundationReplayTest'` from the repository root.
+This offline test compiles the actual example sources and separate test-only
+candidates. It does not change any deployed example, transaction builder or datum.
+Never substitute one of the candidates into an existing deployment. Business
+rules, encodings and hashes can change.
+
+## Reproduce the references
+
+The 19 raw FLAT programs are from [Cardano Foundation templates](https://github.com/cardano-foundation/cardano-templates/tree/cbc86fc5d5a25daece94666a9e6f1c48368c1c72)
+under the accompanying MIT license. With a clean checkout at that commit and
+Aiken v1.1.23+8949565, run the following in the examples repository.
+
+```sh
+for project in "$templates"/*/onchain/aiken; do
+    (cd "$project" && aiken build -t silent) || exit 1
+done
+python3 src/test/resources/foundation/verify.py "$templates"
+```
+
+Set `templates` to the checkout directory. The verifier checks each named
+program and removes exactly the blueprint CBOR byte-string envelope. Four
+examples have no direct one-to-one script mapping and are omitted here
+(factory, lottery, simple wallet and storage). Individual product and funds
+scripts with one-to-one mappings are included.
+
+## What the vectors cover
+
+The tab-separated vectors give the source and reference names, scenario,
+JuLC expectation, independently replayed Aiken decision, comma-separated
+parameter CBOR and the complete ScriptContext CBOR, in hex. Original contexts
+include synthetic unit test transactions and additional predicate probes.
+The proxy takes separate hash and index arguments in Java and one output
+reference in Aiken. The adapter packs only those arguments. It does not
+rewrite the redeemer or transaction during replay.
+
+Of 97 original comparisons, 26 decisions differ across 15 scripts. The
+test records each such difference and permits convergence. A new disagreement
+fails. All 113 cases across the 13 separate candidates require agreement,
+including at least one acceptance and one rejection per script. Some synthetic
+transactions cannot appear on a ledger. Agreement is limited to these vectors.
+
+| Test source | Difference exercised |
+| --- | --- |
+| Auction | Strict time bounds and exactly one item return on closing, including a seller reclaim without bids |
+| Bet | Strict time bounds for creating, joining and settling |
+| Identity | Upper bound before delegate expiry |
+| Crowdfund | Withdrawal deadline |
+| Vault | Cooldown boundary for finalization |
+| Vesting | Strict lower bound for the beneficiary, owner override retained |
+| HTLC | Preimage path independent of expiry, strict lower bound for refund |
+| Product | FACTORY_MARKER name, unique matching input and output, sole mint, script and inline datum checks |
+| Proxy | MINT and SPEND at tag zero, INIT and UPDATE at tag one. Both tag orders are exercised |
+| Script logic V1 and V2 | Exactly one name under the policy, script credential distinct from a key credential |
+| Token transfer | Requested asset may leave with a receiver signature, foreign tokens may not |
+| Wallet funds | INTENT_MARKER name, single matching input, matching burn and exact payment |
+
+For the time probes, an inclusive bound at the deadline fails a strict
+comparison. An exclusive bound there can pass. Auction, bet and identity
+include both an open endpoint and a one-unit change inside the interval.
+
+## Still different
+
+Escrow encodes addresses and multi-asset values in Aiken, versus key hashes
+and integer amounts in Java. Price bet uses an optional player in Aiken and a
+byte-string sentinel in Java. These need separate wire-format decisions.
+The four escrow and two price bet disagreements are retained as evidence.
+Neither belongs in an equivalent-script size comparison.

@@ -1,0 +1,73 @@
+package com.example.cftemplates.upgradeableproxy.onchain;
+
+import org.julclang.core.PlutusData;
+import org.julclang.core.types.JulcList;
+import org.julclang.ledger.*;
+import org.julclang.stdlib.Builtins;
+import org.julclang.stdlib.annotation.Entrypoint;
+import org.julclang.stdlib.annotation.MultiValidator;
+import org.julclang.stdlib.annotation.Param;
+import org.julclang.stdlib.annotation.Purpose;
+import org.julclang.stdlib.lib.*;
+
+import java.math.BigInteger;
+import java.util.Optional;
+
+/**
+ * Script Logic V2 — upgraded validation logic for the proxy.
+ * <p>
+ * WITHDRAW: Validates proxy operations with different rules than V1.
+ *   Mint: exactly 1 token, name must NOT equal invalidTokenName.
+ *   Spend: always valid (no password check).
+ * CERTIFY: Allows staking credential registration (RegStaking).
+ * <p>
+ * Based on: cardano-template-and-ecosystem-monitoring/upgradable-proxy (script_logic_v_2.ak)
+ */
+@MultiValidator
+public class AlignedScriptLogicV2 {
+
+    @Param static byte[] proxyPolicyId;
+
+    record V2Redeemer(byte[] invalidTokenName) {}
+
+    @Entrypoint(purpose = Purpose.WITHDRAW)
+    public static boolean withdraw(V2Redeemer redeemer, ScriptContext ctx) {
+        TxInfo txInfo = ctx.txInfo();
+
+        var tokens = ValuesLib._tokensOf(Builtins.unMapData(txInfo.mint()), Builtins.bData(proxyPolicyId));
+        var entries = Builtins.unMapData(tokens);
+        boolean invokeMint = !Builtins.nullList(entries);
+        boolean invokeSpend = hasInputFromScript(txInfo.inputs(), proxyPolicyId);
+
+        // At least one must be happening
+        if (!invokeMint && !invokeSpend) return false;
+
+        // Validate mint if minting (V2 rules: name != invalidTokenName)
+        boolean mintOk = !invokeMint || validateMintV2(redeemer, entries);
+
+        // Spend validation always passes in V2
+        return mintOk;
+    }
+
+    static boolean validateMintV2(V2Redeemer redeemer, PlutusData entries) {
+        if (!Builtins.nullList(Builtins.tailList(entries))) return false;
+        var pair = Builtins.headList(entries);
+        return Builtins.unIData(Builtins.sndPair(pair)).equals(BigInteger.ONE)
+                && !Builtins.equalsByteString(Builtins.unBData(Builtins.fstPair(pair)), redeemer.invalidTokenName());
+    }
+
+    static boolean hasInputFromScript(JulcList<TxInInfo> inputs, byte[] scriptHash) {
+        var expected = new Credential.ScriptCredential(new ScriptHash(scriptHash));
+        return inputs.any(input -> Builtins.equalsData(input.resolved().address().credential(), expected));
+    }
+
+    @Entrypoint(purpose = Purpose.CERTIFY)
+    public static boolean certify(PlutusData redeemer, ScriptContext ctx) {
+        ScriptInfo.CertifyingScript certInfo = (ScriptInfo.CertifyingScript) ctx.scriptInfo();
+        TxCert cert = certInfo.cert();
+        return switch (cert) {
+            case TxCert.RegStaking rs -> true;
+            default -> false;
+        };
+    }
+}

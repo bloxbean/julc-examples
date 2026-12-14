@@ -1,0 +1,82 @@
+package com.example.cftemplates.upgradeableproxy.onchain;
+
+import org.julclang.core.PlutusData;
+import org.julclang.core.types.JulcList;
+import org.julclang.ledger.*;
+import org.julclang.stdlib.Builtins;
+import org.julclang.stdlib.annotation.Entrypoint;
+import org.julclang.stdlib.annotation.MultiValidator;
+import org.julclang.stdlib.annotation.Param;
+import org.julclang.stdlib.annotation.Purpose;
+import org.julclang.stdlib.lib.*;
+
+import java.math.BigInteger;
+import java.util.Optional;
+
+/**
+ * Script Logic V1 — validation logic for the upgradeable proxy.
+ * <p>
+ * WITHDRAW: Validates proxy mint and/or spend operations.
+ *   Mint: exactly 1 token with matching name, qty 1.
+ *   Spend: password must match "Hello, World!".
+ * CERTIFY: Allows staking credential registration (RegStaking).
+ * <p>
+ * Based on: cardano-template-and-ecosystem-monitoring/upgradable-proxy (script_logic_v_1.ak)
+ */
+@MultiValidator
+public class AlignedScriptLogicV1 {
+
+    @Param static byte[] proxyPolicyId;
+
+    record V1Redeemer(byte[] tokenName, byte[] password) {}
+
+    @Entrypoint(purpose = Purpose.WITHDRAW)
+    public static boolean withdraw(V1Redeemer redeemer, ScriptContext ctx) {
+        TxInfo txInfo = ctx.txInfo();
+
+        // Check if minting or spending is happening for the proxy policy
+        var tokens = ValuesLib._tokensOf(Builtins.unMapData(txInfo.mint()), Builtins.bData(proxyPolicyId));
+        var entries = Builtins.unMapData(tokens);
+        boolean invokeMint = !Builtins.nullList(entries);
+        boolean invokeSpend = hasInputFromScript(txInfo.inputs(), proxyPolicyId);
+
+        // At least one must be happening
+        if (!invokeMint && !invokeSpend) return false;
+
+        // Validate mint if minting
+        boolean mintOk = !invokeMint || validateMint(redeemer, entries);
+
+        // Validate spend if spending
+        boolean spendOk = !invokeSpend || validateSpend(redeemer);
+
+        return mintOk && spendOk;
+    }
+
+    static boolean validateMint(V1Redeemer redeemer, PlutusData entries) {
+        if (!Builtins.nullList(Builtins.tailList(entries))) return false;
+        var pair = Builtins.headList(entries);
+        return Builtins.unIData(Builtins.sndPair(pair)).equals(BigInteger.ONE)
+                && Builtins.equalsByteString(Builtins.unBData(Builtins.fstPair(pair)), redeemer.tokenName());
+    }
+
+    static boolean validateSpend(V1Redeemer redeemer) {
+        // Password must equal "Hello, World!" (UTF-8 bytes)
+        return Builtins.equalsByteString(redeemer.password(), "Hello, World!".getBytes());
+    }
+
+    static boolean hasInputFromScript(JulcList<TxInInfo> inputs, byte[] scriptHash) {
+        var expected = new Credential.ScriptCredential(new ScriptHash(scriptHash));
+        return inputs.any(input -> Builtins.equalsData(input.resolved().address().credential(), expected));
+    }
+
+    @Entrypoint(purpose = Purpose.CERTIFY)
+    public static boolean certify(PlutusData redeemer, ScriptContext ctx) {
+        // Allow only staking credential registration
+        ScriptInfo.CertifyingScript certInfo = (ScriptInfo.CertifyingScript) ctx.scriptInfo();
+        TxCert cert = certInfo.cert();
+        return switch (cert) {
+            case TxCert.RegStaking rs -> true;
+            default -> false;
+        };
+    }
+}

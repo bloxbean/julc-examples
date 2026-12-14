@@ -1,0 +1,96 @@
+package com.example.cftemplates.anonymousdata.onchain;
+
+import org.julclang.core.PlutusData;
+import org.julclang.core.types.JulcList;
+import org.julclang.ledger.*;
+import org.julclang.stdlib.Builtins;
+import org.julclang.stdlib.annotation.Entrypoint;
+import org.julclang.stdlib.annotation.MultiValidator;
+import org.julclang.stdlib.annotation.Purpose;
+import org.julclang.stdlib.lib.ContextsLib;
+import org.julclang.stdlib.lib.CryptoLib;
+
+import java.math.BigInteger;
+import java.util.Optional;
+
+/**
+ * Anonymous Data validator — commit-reveal scheme.
+ * <p>
+ * Mint (commit): ID = blake2b_256(pkh || nonce) used as asset name.
+ *   Mints 1 token with that name, output must have inline datum.
+ * Spend (reveal): Signer proves ownership by providing nonce.
+ *   blake2b_256(signerPkh || nonce) must equal the token's asset name.
+ * <p>
+ * Based on: cardano-template-and-ecosystem-monitoring/anonymous-data
+ */
+@MultiValidator
+public class AlignedReveal {
+
+    @Entrypoint(purpose = Purpose.MINT)
+    public static boolean mint(PlutusData redeemer, ScriptContext ctx) {
+        TxInfo txInfo = ctx.txInfo();
+        ScriptInfo.MintingScript mintInfo = (ScriptInfo.MintingScript) ctx.scriptInfo();
+        byte[] policyBytes = mintInfo.policyId().hash();
+
+        // redeemer is the id (ByteArray) - use unBData to extract from Data
+        byte[] id = Builtins.unBData(redeemer);
+
+        // Check exactly 1 token with that asset name is minted
+        BigInteger mintedQty = amount(txInfo.mint(), policyBytes, id);
+        if (mintedQty.compareTo(BigInteger.ONE) != 0) return false;
+
+        // Check that an output carries the minted token with inline datum
+        return checkOutputHasTokenWithDatum(txInfo.outputs(), policyBytes, id);
+    }
+
+    @Entrypoint(purpose = Purpose.SPEND)
+    public static boolean spend(Optional<PlutusData> datum, PlutusData redeemer, ScriptContext ctx) {
+        TxInfo txInfo = ctx.txInfo();
+
+        // nonce is the redeemer (ByteArray) - use unBData to extract from Data
+        byte[] nonce = Builtins.unBData(redeemer);
+
+        // Find own input
+        TxOut ownInput = ContextsLib.findOwnInput(ctx).get().resolved();
+
+        var policies = Builtins.unMapData(ownInput.value());
+        return reveal(policies, nonce, txInfo.signatories(), false);
+    }
+
+    // Skip ADA and empty maps. Exactly one non-ADA entry must reconstruct the commitment.
+    static boolean reveal(PlutusData policies, byte[] nonce, JulcList<PubKeyHash> signers, boolean seen) {
+        if (Builtins.nullList(policies)) return seen;
+        var policy = Builtins.headList(policies);
+        var rest = Builtins.tailList(policies);
+        var tokens = Builtins.unMapData(Builtins.sndPair(policy));
+        if (Builtins.equalsData(Builtins.fstPair(policy), Builtins.bData(Builtins.emptyByteString()))
+                || Builtins.nullList(tokens)) {
+            return reveal(rest, nonce, signers, seen);
+        }
+        if (seen || !Builtins.nullList(Builtins.tailList(tokens))) return false;
+        var token = Builtins.headList(tokens);
+        if (!Builtins.unIData(Builtins.sndPair(token)).equals(BigInteger.ONE)) return false;
+        var commitment = Builtins.unBData(Builtins.fstPair(token));
+        return checkSignerCanReconstruct(signers, nonce, commitment) && reveal(rest, nonce, signers, true);
+    }
+
+    static boolean checkOutputHasTokenWithDatum(JulcList<TxOut> outputs, byte[] policy, byte[] assetName) {
+        boolean stored = false;
+        for (var output : outputs) {
+            if (amount(output.value(), policy, assetName).equals(BigInteger.ONE)) {
+                stored = output.datum() instanceof OutputDatum.OutputDatumInline;
+                break;
+            }
+        }
+        return stored;
+    }
+
+    static BigInteger amount(Value value, byte[] policy, byte[] name) {
+        return value.assetOf(new PolicyId(policy), new TokenName(name));
+    }
+
+    static boolean checkSignerCanReconstruct(JulcList<PubKeyHash> signatories, byte[] nonce, byte[] committedId) {
+        return signatories.any(signer -> Builtins.equalsByteString(
+                CryptoLib.blake2b_256(Builtins.appendByteString(signer.hash(), nonce)), committedId));
+    }
+}

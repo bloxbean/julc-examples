@@ -67,3 +67,23 @@ and integer amounts in Java. Price bet uses an optional player in Aiken and a
 byte-string sentinel in Java. These need separate wire-format decisions.
 The four escrow and two price bet disagreements are retained as evidence.
 Neither belongs in an equivalent-script size comparison.
+
+## Additional lookup comparisons
+
+Three further candidates add 27 comparisons to the above suite. Each uses the
+same reference as its earlier control. Their scope is canonical ledger data.
+
+* AlignedSimpleTransfer uses the spending entry point with an ignored redeemer
+  and no datum parameter. This is specific to a signer check that ignores the
+  datum. It gives no evidence for eliding validation of a typed datum.
+* AlignedProductKeys checks one policy with one entry directly and shares the
+  quantity lookup across inputs and outputs. This assumes a canonical mint with
+  no empty policy maps. Keep AlignedProduct as the flattening control.
+* AlignedReveal checks the first output with the requested quantity for an inline
+  datum, as in Aiken. It traverses policy maps directly on spending, ignoring ADA
+  and rejecting extra names, extra non-ADA policies and wrong quantities. The
+  test includes both orders of two matching outputs with different datum forms.
+  The recursive scan may consume JVM stack off-chain.
+
+These are opt-in source variants. In particular, the first-output rule in the
+anonymous data mint is a business-rule difference from searching for any match.

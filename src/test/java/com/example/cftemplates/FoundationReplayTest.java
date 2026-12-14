@@ -98,7 +98,7 @@ class FoundationReplayTest {
             }
         }
         assertEquals(19, references.size());
-        assertEquals(32, sources.size());
-        assertEquals(210, scenarios.size());
+        assertEquals(35, sources.size());
+        assertEquals(237, scenarios.size());
     }
 }

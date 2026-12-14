@@ -1,0 +1,76 @@
+package com.example.cftemplates.factory.onchain;
+
+import org.julclang.core.PlutusData;
+import org.julclang.ledger.*;
+import org.julclang.stdlib.Builtins;
+import org.julclang.stdlib.annotation.Entrypoint;
+import org.julclang.stdlib.annotation.MultiValidator;
+import org.julclang.stdlib.annotation.Param;
+import org.julclang.stdlib.annotation.Purpose;
+import org.julclang.stdlib.lib.*;
+
+import java.math.BigInteger;
+import java.util.Optional;
+
+/**
+ * Product validator — individual product created by the factory.
+ * <p>
+ * MINT: Product token minting. Factory marker must be spent (factory validates),
+ *   1 product token minted, sent to own script with ProductDatum, owner signs.
+ * SPEND: Owner signature check.
+ * <p>
+ * Based on: cardano-template-and-ecosystem-monitoring/factory (product.ak)
+ */
+@MultiValidator
+public class AlignedProductKeys {
+
+    @Param static byte[] owner;
+    @Param static byte[] factoryMarkerPolicy;
+    @Param static byte[] productId;
+
+    public record ProductDatum(byte[] tag) {}
+
+    @Entrypoint(purpose = Purpose.MINT)
+    public static boolean mint(PlutusData redeemer, ScriptContext ctx) {
+        TxInfo txInfo = ctx.txInfo();
+        boolean ownerSigned = ContextsLib.signedBy(txInfo, owner);
+
+        ScriptInfo.MintingScript mintInfo = (ScriptInfo.MintingScript) ctx.scriptInfo();
+        var own = mintInfo.policyId();
+        var policies = Builtins.unMapData(txInfo.mint());
+        if (Builtins.nullList(policies) || !Builtins.nullList(Builtins.tailList(policies))) return false;
+        var pair = Builtins.headList(policies);
+        var entries = Builtins.unMapData(Builtins.sndPair(pair));
+        if (Builtins.nullList(entries) || !Builtins.nullList(Builtins.tailList(entries))) return false;
+        var token = Builtins.headList(entries);
+        boolean validMint = Builtins.equalsData(Builtins.fstPair(pair), Builtins.bData(own.hash()))
+                && Builtins.equalsData(Builtins.fstPair(token), Builtins.bData(productId))
+                && Builtins.unIData(Builtins.sndPair(token)).equals(BigInteger.ONE);
+
+        var markerPolicy = new PolicyId(factoryMarkerPolicy);
+        var markerName = new TokenName("FACTORY_MARKER".getBytes());
+        var markers = txInfo.inputs().filter(i -> one(i.resolved().value(), markerPolicy, markerName));
+        if (markers.isEmpty() || !markers.tail().isEmpty()) return false;
+
+        var name = new TokenName(productId);
+        var outs = txInfo.outputs().filter(o -> one(o.value(), own, name));
+        if (outs.isEmpty() || !outs.tail().isEmpty()) return false;
+        var output = outs.head();
+        var datum = OutputLib.getInlineDatum(output);
+        var fields = Builtins.constrFields(datum);
+        if (Builtins.constrTag(datum) != 0 || Builtins.nullList(fields) || !Builtins.nullList(Builtins.tailList(fields))) return false;
+        var tag = Builtins.unBData(Builtins.headList(fields));
+        return ownerSigned && validMint && AddressLib.isScriptAddress(output.address())
+                && Builtins.equalsByteString(tag, tag);
+    }
+
+    @Entrypoint(purpose = Purpose.SPEND)
+    public static boolean spend(Optional<PlutusData> datum, PlutusData redeemer, ScriptContext ctx) {
+        // Owner signature check
+        return ContextsLib.signedBy(ctx.txInfo(), owner);
+    }
+
+    static boolean one(Value value, PolicyId policy, TokenName token) {
+        return value.assetOf(policy, token).equals(BigInteger.ONE);
+    }
+}

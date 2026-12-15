@@ -1,0 +1,43 @@
+import org.julclang.core.PlutusData;
+import org.julclang.ledger.PolicyId;
+import org.julclang.ledger.ScriptContext;
+import org.julclang.ledger.ScriptInfo;
+import org.julclang.stdlib.Builtins;
+import org.julclang.stdlib.annotation.Entrypoint;
+import org.julclang.stdlib.annotation.Param;
+import org.julclang.stdlib.annotation.SpendingValidator;
+import org.julclang.stdlib.lib.OutputLib;
+import org.julclang.stdlib.lib.ValuesLib;
+
+import java.math.BigInteger;
+
+// JuLC benchmark control. Do not deploy.
+@SpendingValidator
+public class RegistrySpendControl {
+    @Param static PolicyId protocol;
+
+    @Entrypoint
+    public static boolean validate(PlutusData redeemer, ScriptContext ctx) {
+        if (!(ctx.scriptInfo() instanceof ScriptInfo.SpendingScript)) return false;
+        var tx = ctx.txInfo();
+        var ref = tx.referenceInputs().filter(i -> i.resolved().value().containsPolicy(protocol)).head();
+        var datum = OutputLib.getInlineDatum(ref.resolved());
+        var registry = Builtins.unBData(Builtins.headList(Builtins.constrFields(datum)));
+        return validParams(datum) && ValuesLib.flattenTyped(tx.mint()).any(t ->
+            Builtins.equalsByteString(t.policyId(), registry) && !t.amount().equals(BigInteger.ZERO));
+    }
+
+    // Force both byte-string projections even when the credential is otherwise unused.
+    static boolean validParams(PlutusData datum) {
+        var f = Builtins.constrFields(datum);
+        var registry = Builtins.unBData(Builtins.headList(f));
+        var rest = Builtins.tailList(f);
+        var credential = Builtins.headList(rest);
+        var fields = Builtins.constrFields(credential);
+        var key = Builtins.unBData(Builtins.headList(fields));
+        return Builtins.constrTag(datum) == 0 && Builtins.nullList(Builtins.tailList(rest))
+            && (Builtins.constrTag(credential) == 0 || Builtins.constrTag(credential) == 1)
+            && Builtins.nullList(Builtins.tailList(fields))
+            && Builtins.equalsByteString(registry, registry) && Builtins.equalsByteString(key, key);
+    }
+}

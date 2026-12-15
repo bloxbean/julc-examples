@@ -11,7 +11,6 @@ import org.julclang.stdlib.StdlibRegistry;
 import org.julclang.vm.EvalResult;
 import org.julclang.vm.JulcVm;
 import org.julclang.vm.OptimizationCostProfiles;
-import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -86,12 +85,16 @@ public final class ValidatorCostChecks {
             int oldSize = UplcFlatEncoder.encodeProgram(baseline.applyParams(params)).length;
             int size = UplcFlatEncoder.encodeProgram(candidate.applyParams(params)).length;
             assertTrue(size < oldSize, label + " bytes " + size + " vs " + oldSize);
+            var before = old.budgetConsumed();
+            var after = result.budgetConsumed();
             if (expected) {
                 successes++;
-                var before = ((EvalResult.Success) old).consumed();
-                var after = ((EvalResult.Success) result).consumed();
                 assertTrue(after.cpuSteps() < before.cpuSteps(), label + " CPU " + after + " vs " + before);
                 assertTrue(after.memoryUnits() < before.memoryUnits(), label + " memory " + after + " vs " + before);
+            } else if (after.cpuSteps() > before.cpuSteps() || after.memoryUnits() > before.memoryUnits()) {
+                System.out.printf("%s %s rejection CPU %d -> %d, memory %d -> %d%n",
+                        variant.getFileName(), label, before.cpuSteps(), after.cpuSteps(),
+                        before.memoryUnits(), after.memoryUnits());
             }
         }
         assertEquals(total, seen.size());

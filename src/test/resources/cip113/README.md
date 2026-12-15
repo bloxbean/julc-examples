@@ -22,7 +22,9 @@ whole protocol or establish safety for deployment.
 The control deliberately tightens the local source at
 `julc-cip113/onchain/src/main/java/com/bloxbean/julc/cip113/onchain/RegistrySpend.java`
 (SHA-256 `24130720b6b77595e7104ba5db36dab77957377a4e892af5c68bc3cc17e5858a`).
-That version reads the first datum field and checks mint policy presence.
+That version falls back to the first reference input when the protocol policy
+is absent. It reads the first datum field and checks mint policy presence.
+The benchmark requires a matching reference.
 The fixture additionally enforces purpose, datum and credential shape and a
 nonzero amount. The optimized version is checked against this stricter
 control. The silent fixtures have empty logs and only successes have cost limits.

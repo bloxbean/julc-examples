@@ -130,3 +130,4 @@ qualifying output or reference. The 47 cases include 10 successes.
 
 These fixtures emit no traces. Empty-log checks catch new logging. The cost
 limits apply only to successes and can depend on the compiler version.
+The test prints rejection cases that use more CPU or memory.

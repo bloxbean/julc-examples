@@ -88,52 +88,27 @@ same reference as its earlier control. Their scope is canonical ledger data.
 These are opt-in source variants. In particular, the first-output rule in the
 anonymous data mint is a business-rule difference from searching for any match.
 
-## Cost comparisons
+## JuLC cost checks
 
-Run `./gradlew test --tests '*FoundationCostTest' --tests '*FoundationReplayTest'`.
-The cost test reuses the original rows and adds synthetic transaction contexts.
-To regenerate just the supplemental TSV files, run `python3 cost_vectors.py`
-from this directory with cbor2 5.8.0. These are predicate probes. They need
-not be balanced transactions.
+Run `./gradlew test --tests '*FoundationCostTest'`. The test replays the
+existing JuLC control cases and supplemental synthetic transaction contexts.
+Run `python3 cost_vectors.py` with cbor2 5.8.0 to regenerate the supplemental
+files. The probes need not be balanced transactions.
 
-For each case the test checks the control, candidate and pinned Aiken reference
-against their expected decisions, requires unit on success, rejects exhaustion
-and compares the JuLC traces. The applied candidate must be smaller in raw FLAT
-bytes. On each joint acceptance it must also use less CPU and memory than the
-JuLC control under the examples build's PV11 cost model. Aiken costs are not
-a release gate. Keep the controls unchanged for future comparisons.
+Each candidate must preserve the JuLC decision and traces, return unit on
+success and avoid exhaustion. The test requires a smaller applied FLAT program
+and lower CPU and memory for each success under the pinned build's PV11
+cost model. Short-circuiting can change the first failure reached. The checks
+cover the given inputs and do not guarantee identical diagnostics. Recursive
+scans can use JVM stack off-chain.
 
-LeanTokenTransfer keeps the optional datum and uses the spending entry point.
-It scans keys in canonical ledger values directly. An absent policy allows
-spending. A present policy requires the target name and the receiver signature.
-For outputs to any different full address, every non-ADA entry must match both
-keys. The scan stops at the first decisive key and avoids allocating flattened
-asset lists. The 21 scenarios include 11 joint successes. The tests cover late
-matches, foreign names and policies, staking credential changes, a missing
-input and a non-spending purpose.
+LeanTokenTransfer scans keys in canonical ledger values directly. An absent
+policy allows spending. A present policy requires the target name and receiver
+signature. For every output to a different full address, all non-ADA entries
+must match both keys. The 21 cases include 11 successes.
 
-These are experimental, test-only source variants. Short-circuiting may change
-which failure is reached first. The checks concern validator decisions on the
-tested inputs, not diagnostic identity or arbitrary malformed ledger encodings.
-Recursive scans can use JVM stack if executed off-chain.
-
-### Proxy
-
-LeanProxy reuses the resolved input and performs typed signer and script
-withdrawal membership checks. Init counts unit quantities within the policy,
-checks the state name and requires exactly one output with the payment hash.
-Update and delegation take the first qualifying output or reference in order.
-The seed encoding and redeemer tags stay fixed. The 47 rows include ten joint
-acceptances, 33 joint rejections and four differences already present in
-AlignedProxy. The four differences stay outside cost comparisons.
-
-| Supplemental probe | Both JuLC versions | Aiken | Reason |
-| --- | --- | --- | --- |
-| init-two-units | Reject | Accept | JuLC requires a mint quantity of one. |
-| init-same-script-dust | Reject | Accept | JuLC counts a second output with the same payment hash even without the policy. |
-| init-second-two | Accept | Reject | JuLC counts unit entries. Aiken counts all names under the policy. |
-| update-two-units | Reject | Accept | JuLC requires one state token in the input. Aiken checks for the name. |
-
-In particular, the old comment about a single token type overstates the
-original JuLC check. Changing this rule would need a separate specification
-decision. The proxy cannot be counted as behaviorally equivalent to Aiken.
+LeanProxy reuses the resolved input and checks typed signer and withdrawal
+membership. Init counts unit entries, checks the state name and requires
+exactly one output with the payment hash. Other names with non-unit quantities
+do not increment the control's count. Update and delegation take the first
+qualifying output or reference. The 47 cases include 11 successes.

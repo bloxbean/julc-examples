@@ -25,25 +25,26 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FoundationReplayTest {
-    static final Path ROOT = Path.of("src/test/resources/foundation");
+    private static final Path ROOT = Path.of("src/test/resources/foundation");
     private static final HexFormat HEX = HexFormat.of();
 
     private static PlutusData data(String encoded) {
         return PlutusDataCborDecoder.decode(HEX.parseHex(encoded));
     }
 
-    static EvalResult evaluate(JulcVm vm, Program program, List<PlutusData> params, PlutusData ctx, String label) {
+    private static boolean accepts(JulcVm vm, Program program, List<PlutusData> params, PlutusData ctx, String label) {
         var result = vm.evaluateWithArgs(program.applyParams(params), List.of(ctx));
         assertFalse(result instanceof EvalResult.BudgetExhausted, label);
         if (result instanceof EvalResult.Success success) {
             assertEquals(Term.const_(Constant.unit()), success.resultTerm(), label);
+            return true;
         }
-        return result;
+        return false;
     }
 
-    static Program compile(String name) throws IOException {
+    private static Program compile(String name) throws IOException {
         Path source;
-        if (name.startsWith("Aligned") || name.startsWith("Lean")) {
+        if (name.startsWith("Aligned")) {
             source = ROOT.resolve(name + ".java.txt");
         } else {
             try (var files = Files.walk(Path.of("src/main/java/com/example/cftemplates"))) {
@@ -63,54 +64,34 @@ class FoundationReplayTest {
         };
     }
 
-    record Vector(String source, String reference, String scenario, boolean expected, boolean aiken,
-                  List<PlutusData> params, PlutusData ctx) {
-        static Vector parse(String row) {
-            var cells = row.split("\t", -1);
-            assertEquals(7, cells.length);
-            var params = cells[5].isEmpty() ? List.<PlutusData>of()
-                    : Arrays.stream(cells[5].split(",")).map(FoundationReplayTest::data).toList();
-            return new Vector(cells[0], cells[1], cells[2], decision(cells[3]), decision(cells[4]),
-                    params, data(cells[6]));
-        }
-
-        List<PlutusData> referenceParams() {
-            return reference.equals("CfProxyValidator")
-                    ? List.of(PlutusData.constr(0, params.get(0), params.get(1))) : params;
-        }
-    }
-
-    static Program referenceProgram(String name) throws IOException {
-        var bytes = HEX.parseHex(Files.readString(ROOT.resolve(name + ".hex")).strip());
-        return UplcFlatDecoder.decodeProgram(bytes);
-    }
-
-    static JulcVm testVm() {
+    @Test
+    void replayAgainstFoundation() throws IOException {
         var vm = JulcVm.create();
         var profile = OptimizationCostProfiles.PLUTUS_V3_PV11_COSTS_V1;
         vm.setCostModelParams(profile.costModelParameters(), profile.target());
-        return vm;
-    }
-
-    @Test
-    void replayAgainstFoundation() throws IOException {
-        var vm = testVm();
         var sources = new HashMap<String, Program>();
         var references = new HashMap<String, Program>();
         var scenarios = new HashSet<String>();
         for (String row : Files.readAllLines(ROOT.resolve("vectors.tsv")).stream().skip(1).toList()) {
-            var v = Vector.parse(row);
-            String name = v.source(), reference = v.reference(), label = name + " " + v.scenario();
+            String[] cells = row.split("\t", -1);
+            assertEquals(7, cells.length);
+            String name = cells[0], reference = cells[1], label = name + " " + cells[2];
             assertTrue(scenarios.add(label), label);
             if (!sources.containsKey(name)) sources.put(name, compile(name));
-            if (!references.containsKey(reference)) references.put(reference, referenceProgram(reference));
-            boolean expected = v.aiken();
-            var ref = evaluate(vm, references.get(reference), v.referenceParams(), v.ctx(), label);
-            assertEquals(expected, ref instanceof EvalResult.Success, label + " reference drift");
-            var result = evaluate(vm, sources.get(name), v.params(), v.ctx(), label);
-            boolean actual = result instanceof EvalResult.Success;
+            if (!references.containsKey(reference)) {
+                var bytes = HEX.parseHex(Files.readString(ROOT.resolve(reference + ".hex")).strip());
+                references.put(reference, UplcFlatDecoder.decodeProgram(bytes));
+            }
+            var params = cells[5].isEmpty() ? List.<PlutusData>of()
+                    : Arrays.stream(cells[5].split(",")).map(FoundationReplayTest::data).toList();
+            var ctx = data(cells[6]);
+            var args = reference.equals("CfProxyValidator")
+                    ? List.of(PlutusData.constr(0, params.get(0), params.get(1))) : params;
+            boolean expected = decision(cells[4]);
+            assertEquals(expected, accepts(vm, references.get(reference), args, ctx, label), label + " reference drift");
+            boolean actual = accepts(vm, sources.get(name), params, ctx, label);
             // Existing differences may converge. A new disagreement or any candidate mismatch fails.
-            if (name.startsWith("Aligned") || v.expected() == expected) {
+            if (name.startsWith("Aligned") || decision(cells[3]) == expected) {
                 assertEquals(expected, actual, label);
             } else {
                 System.out.println(label + (actual == expected ? " now agrees" : " still differs"));

@@ -28,7 +28,7 @@ import java.util.Optional;
  * <p>
  * Based on: cardano-template-and-ecosystem-monitoring/upgradable-proxy
  * <p>
- * The redeemer order follows the pinned Aiken validator.
+ * The redeemer order matches the JuLC control.
  */
 @MultiValidator
 public class LeanProxy {

@@ -87,3 +87,32 @@ same reference as its earlier control. Their scope is canonical ledger data.
 
 These are opt-in source variants. In particular, the first-output rule in the
 anonymous data mint is a business-rule difference from searching for any match.
+
+## Cost comparisons
+
+Run `./gradlew test --tests '*FoundationCostTest' --tests '*FoundationReplayTest'`.
+The cost test reuses the original rows and adds synthetic transaction contexts.
+To regenerate just the supplemental TSV files, run `python3 cost_vectors.py`
+from this directory with cbor2 5.8.0. These are predicate probes. They need
+not be balanced transactions.
+
+For each case the test checks the control, candidate and pinned Aiken reference
+against their expected decisions, requires unit on success, rejects exhaustion
+and compares the JuLC traces. The applied candidate must be smaller in raw FLAT
+bytes. On each joint acceptance it must also use less CPU and memory than the
+JuLC control under the examples build's PV11 cost model. Aiken costs are not
+a release gate. Keep the controls unchanged for future comparisons.
+
+LeanTokenTransfer keeps the optional datum and uses the spending entry point.
+It scans keys in canonical ledger values directly. An absent policy allows
+spending. A present policy requires the target name and the receiver signature.
+For outputs to any different full address, every non-ADA entry must match both
+keys. The scan stops at the first decisive key and avoids allocating flattened
+asset lists. The 21 scenarios include 11 joint successes. The tests cover late
+matches, foreign names and policies, staking credential changes, a missing
+input and a non-spending purpose.
+
+These are experimental, test-only source variants. Short-circuiting may change
+which failure is reached first. The checks concern validator decisions on the
+tested inputs, not diagnostic identity or arbitrary malformed ledger encodings.
+Recursive scans can use JVM stack if executed off-chain.

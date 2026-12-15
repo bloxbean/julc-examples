@@ -1,0 +1,64 @@
+package bench.example.cftemplates.tokentransfer.onchain;
+
+import org.julclang.core.PlutusData;
+import org.julclang.ledger.*;
+import org.julclang.stdlib.Builtins;
+import org.julclang.stdlib.annotation.Entrypoint;
+import org.julclang.stdlib.annotation.Param;
+import org.julclang.stdlib.annotation.SpendingValidator;
+import org.julclang.stdlib.lib.ContextsLib;
+import org.julclang.stdlib.lib.ValuesLib;
+
+import java.util.Optional;
+
+// Benchmark only. The keys of a Value determine this predicate, irrespective of quantities.
+@SpendingValidator
+public class LeanTokenTransfer {
+    @Param static byte[] receiver;
+    @Param static byte[] policy;
+    @Param static byte[] assetName;
+
+    @Entrypoint
+    public static boolean validate(Optional<PlutusData> datum, PlutusData redeemer, ScriptContext ctx) {
+        var input = ContextsLib.findOwnInput(ctx).get().resolved();
+        var value = input.value();
+        if (!ValuesLib.containsPolicy(value, policy)) return true;
+        var key = Builtins.bData(policy);
+        var name = Builtins.bData(assetName);
+        if (!assetPresent(Builtins.unMapData(value), key, name)) return false;
+        var tx = ctx.txInfo();
+        if (!tx.signatories().contains(new PubKeyHash(receiver))) return false;
+        var address = input.address();
+        return tx.outputs().all(o -> Builtins.equalsData(o.address(), address)
+                || allowed(Builtins.unMapData(o.value()), key, name));
+    }
+
+    static boolean assetPresent(PlutusData policies, PlutusData key, PlutusData name) {
+        if (Builtins.nullList(policies)) return false;
+        var pair = Builtins.headList(policies);
+        if (Builtins.equalsData(Builtins.fstPair(pair), key)
+                && scan(Builtins.unMapData(Builtins.sndPair(pair)), name, false)) return true;
+        return assetPresent(Builtins.tailList(policies), key, name);
+    }
+
+    // Every token leaving the original address must be ADA or the permitted asset.
+    static boolean allowed(PlutusData policies, PlutusData key, PlutusData name) {
+        if (Builtins.nullList(policies)) return true;
+        var pair = Builtins.headList(policies);
+        var currency = Builtins.fstPair(pair);
+        if (!Builtins.equalsData(currency, Builtins.bData(Builtins.emptyByteString()))) {
+            var tokens = Builtins.unMapData(Builtins.sndPair(pair));
+            if (!Builtins.nullList(tokens)
+                    && (!Builtins.equalsData(currency, key) || !scan(tokens, name, true))) return false;
+        }
+        return allowed(Builtins.tailList(policies), key, name);
+    }
+
+    static boolean scan(PlutusData tokens, PlutusData name, boolean requireAll) {
+        if (Builtins.nullList(tokens)) return requireAll;
+        boolean matches = Builtins.equalsData(Builtins.fstPair(Builtins.headList(tokens)), name);
+        // A mismatch ends an all-test, a match ends an any-test.
+        if (matches != requireAll) return matches;
+        return scan(Builtins.tailList(tokens), name, requireAll);
+    }
+}

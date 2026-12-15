@@ -18,3 +18,19 @@ zero amounts are deliberately outside normal ledger values.
 
 This experiment exercises a specific spending rule. It does not validate the
 whole protocol or establish safety for deployment.
+
+## JuLC optimization
+
+LeanRegistrySpend registers only a spending handler. The dispatcher rejects
+other purposes. Instead of filtering the entire reference list it stops at the
+first policy match. After validating both fields and the credential, it scans
+the mint map directly and stops at the first nonzero registry entry. No
+flattened asset list is built. The two versions can stop at different points
+on failure. The test checks the decision and traces, not error text.
+
+With PV11 compact on JuLC 694ff9bb plus the helper changes from 0047282c to
+aacb17c1, the maximum applied FLAT size fell from 629 to 421 bytes. Across 14
+acceptances, summed CPU fell from 545,082,959 to 285,549,046 and memory from
+1,667,394 to 739,951 units. These measurements describe these specific inputs.
+The examples build uses its pinned compiler and checks relative improvements
+in applied size and each accepted case's budget.

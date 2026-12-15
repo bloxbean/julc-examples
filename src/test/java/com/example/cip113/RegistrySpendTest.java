@@ -19,6 +19,7 @@ class RegistrySpendTest {
 
     @Test
     void validateRegistrySpending() throws IOException {
-        ValidatorCostChecks.verify(ROOT.resolve("RegistrySpendControl.java.txt"), cases(), 40, 14);
+        ValidatorCostChecks.compare(ROOT.resolve("RegistrySpendControl.java.txt"),
+                ROOT.resolve("LeanRegistrySpend.java.txt"), cases(), 40, 14);
     }
 }

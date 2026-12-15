@@ -62,17 +62,11 @@ public final class ValidatorCostChecks {
         return vm;
     }
 
-    public static void verify(Path control, List<String> rows, int total, int accepted) throws IOException {
-        check(compile(control), null, rows, total, accepted);
-    }
-
     public static void compare(Path control, Path variant, List<String> rows, int total, int accepted)
             throws IOException {
-        check(compile(control), compile(variant), rows, total, accepted);
-    }
-
-    private static void check(Program baseline, Program candidate, List<String> rows, int total, int accepted) {
         var vm = testVm();
+        var baseline = compile(control);
+        var candidate = compile(variant);
         var seen = new HashSet<String>();
         int successes = 0;
         for (String row : rows) {
@@ -84,16 +78,15 @@ public final class ValidatorCostChecks {
             var params = Arrays.stream(cells[2].split(",")).map(ValidatorCostChecks::data).toList();
             var ctx = data(cells[3]);
             var old = evaluate(vm, baseline, params, ctx, label);
-            assertEquals(expected, old instanceof EvalResult.Success, label + " control");
-            if (expected) successes++;
-            if (candidate == null) continue;
             var result = evaluate(vm, candidate, params, ctx, label);
+            assertEquals(expected, old instanceof EvalResult.Success, label + " control");
             assertEquals(expected, result instanceof EvalResult.Success, label + " candidate");
             assertEquals(old.traces(), result.traces(), label);
             int oldSize = UplcFlatEncoder.encodeProgram(baseline.applyParams(params)).length;
             int size = UplcFlatEncoder.encodeProgram(candidate.applyParams(params)).length;
             assertTrue(size < oldSize, label + " bytes " + size + " vs " + oldSize);
             if (expected) {
+                successes++;
                 var before = ((EvalResult.Success) old).consumed();
                 var after = ((EvalResult.Success) result).consumed();
                 assertTrue(after.cpuSteps() < before.cpuSteps(), label + " CPU " + after + " vs " + before);

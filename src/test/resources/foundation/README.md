@@ -116,3 +116,24 @@ These are experimental, test-only source variants. Short-circuiting may change
 which failure is reached first. The checks concern validator decisions on the
 tested inputs, not diagnostic identity or arbitrary malformed ledger encodings.
 Recursive scans can use JVM stack if executed off-chain.
+
+### Proxy
+
+LeanProxy reuses the resolved input and performs typed signer and script
+withdrawal membership checks. Init counts unit quantities within the policy,
+checks the state name and requires exactly one output with the payment hash.
+Update and delegation take the first qualifying output or reference in order.
+The seed encoding and redeemer tags stay fixed. The 47 rows include ten joint
+acceptances, 33 joint rejections and four differences already present in
+AlignedProxy. The four differences stay outside cost comparisons.
+
+| Supplemental probe | Both JuLC versions | Aiken | Reason |
+| --- | --- | --- | --- |
+| init-two-units | Reject | Accept | JuLC requires a mint quantity of one. |
+| init-same-script-dust | Reject | Accept | JuLC counts a second output with the same payment hash even without the policy. |
+| init-second-two | Accept | Reject | JuLC counts unit entries. Aiken counts all names under the policy. |
+| update-two-units | Reject | Accept | JuLC requires one state token in the input. Aiken checks for the name. |
+
+In particular, the old comment about a single token type overstates the
+original JuLC check. Changing this rule would need a separate specification
+decision. The proxy cannot be counted as behaviorally equivalent to Aiken.

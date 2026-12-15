@@ -18,6 +18,11 @@ class FoundationCostTest {
         compare("TokenTransfer", "transfer-cost.tsv", 21, 11, 0);
     }
 
+    @Test
+    void proxy() throws IOException {
+        compare("Proxy", "proxy-cost.tsv", 47, 10, 4);
+    }
+
     private void compare(String kind, String extra, int total, int accepted, int differences) throws IOException {
         var vm = testVm();
         var baseline = compile("Aligned" + kind);

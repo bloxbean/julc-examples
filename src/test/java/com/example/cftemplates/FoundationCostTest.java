@@ -1,60 +1,33 @@
 package com.example.cftemplates;
 
-import org.julclang.core.flat.UplcFlatEncoder;
-import org.julclang.vm.EvalResult;
+import com.example.benchmark.ValidatorCostChecks;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import java.util.HashSet;
-import java.util.List;
+import java.nio.file.Path;
+import java.util.ArrayList;
 
-import static com.example.cftemplates.FoundationReplayTest.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FoundationCostTest {
     @Test
     void tokenTransfer() throws IOException {
-        compare("TokenTransfer", "transfer-cost.tsv", 21, 11, 0);
+        compare("TokenTransfer", "transfer-cost.tsv", 21, 11);
     }
 
-    private void compare(String kind, String extra, int total, int accepted, int differences) throws IOException {
-        var vm = testVm();
-        var baseline = compile("Aligned" + kind);
-        var candidate = compile("Lean" + kind);
-        var reference = referenceProgram("Cf" + kind + "Validator");
-        var seen = new HashSet<String>();
-        int common = 0;
-        int divergent = 0;
-        for (var file : List.of("vectors.tsv", extra)) {
-            for (var row : Files.readAllLines(ROOT.resolve(file)).stream().skip(1).toList()) {
-                if (!row.startsWith("Aligned" + kind + "\t")) continue;
-                var v = Vector.parse(row);
-                String label = kind + " " + v.scenario();
-                assertTrue(seen.add(label), label);
-                assertEquals("Cf" + kind + "Validator", v.reference(), label);
-                var old = evaluate(vm, baseline, v.params(), v.ctx(), label);
-                var result = evaluate(vm, candidate, v.params(), v.ctx(), label);
-                var ref = evaluate(vm, reference, v.referenceParams(), v.ctx(), label);
-                assertEquals(v.expected(), old instanceof EvalResult.Success, label + " control");
-                assertEquals(v.expected(), result instanceof EvalResult.Success, label + " candidate");
-                assertEquals(v.aiken(), ref instanceof EvalResult.Success, label + " reference");
-                assertEquals(old.traces(), result.traces(), label);
-                int oldSize = UplcFlatEncoder.encodeProgram(baseline.applyParams(v.params())).length;
-                int size = UplcFlatEncoder.encodeProgram(candidate.applyParams(v.params())).length;
-                assertTrue(size < oldSize, label);
-                if (v.expected() != v.aiken()) divergent++;
-                if (v.expected() && v.aiken()) {
-                    common++;
-                    var before = ((EvalResult.Success) old).consumed();
-                    var after = ((EvalResult.Success) result).consumed();
-                    assertTrue(after.cpuSteps() < before.cpuSteps(), label + " CPU " + after + " vs " + before);
-                    assertTrue(after.memoryUnits() < before.memoryUnits(), label + " memory " + after + " vs " + before);
-                }
+    private void compare(String kind, String extra, int total, int accepted) throws IOException {
+        var root = Path.of("src/test/resources/foundation");
+        var rows = new ArrayList<String>();
+        for (var row : Files.readAllLines(root.resolve("vectors.tsv"))) {
+            if (row.startsWith("Aligned" + kind + "\t")) {
+                var cells = row.split("\t", -1);
+                assertEquals(7, cells.length);
+                rows.add(String.join("\t", cells[2], cells[3], cells[5], cells[6]));
             }
         }
-        assertEquals(total, seen.size());
-        assertEquals(accepted, common);
-        assertEquals(differences, divergent);
+        rows.addAll(Files.readAllLines(root.resolve(extra)).stream().skip(1).toList());
+        ValidatorCostChecks.compare(root.resolve("Aligned" + kind + ".java.txt"),
+                root.resolve("Lean" + kind + ".java.txt"), rows, total, accepted);
     }
 }

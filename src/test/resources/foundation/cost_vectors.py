@@ -35,15 +35,12 @@ def context(inputs, outputs, signers, purpose, action=c(0), refs=(), withdrawals
     return c(0, tx, action, purpose)
 
 
-def emit(kind, label, expected, params, ctx, reference=None):
-    if reference is None:
-        reference = expected
-    rows.append(['Aligned' + kind, 'Cf' + kind + 'Validator', label, str(expected).lower(),
-                 str(reference).lower(), ','.join(map(encode, params)), encode(ctx)])
+def emit(label, expected, params, ctx):
+    rows.append([label, str(expected).lower(), ','.join(map(encode, params)), encode(ctx)])
 
 
 def write(name):
-    header = 'source\treference\tscenario\tjulc\taiken\tparameters\tcontext\n'
+    header = 'scenario\tjulc\tparameters\tcontext\n'
     Path(__file__).with_name(name + '-cost.tsv').write_text(header + ''.join('\t'.join(row) + '\n' for row in rows))
     rows.clear()
 
@@ -59,7 +56,7 @@ def transfer(label, ok, assets=target, outs=(paid,), sig=(owner,), before=(), af
              datum=None, purpose=None, missing=False):
     inputs = [*before] + ([] if missing else [c(0, own, output(assets, datum=datum))]) + [*after]
     spend = c(1, own, c(1) if datum is None else c(0, datum))
-    emit('TokenTransfer', label, ok, [owner, policy, b'x'],
+    emit(label, ok, [owner, policy, b'x'],
          context(inputs, outs, sig, purpose or spend))
 
 

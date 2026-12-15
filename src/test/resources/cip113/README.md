@@ -19,6 +19,14 @@ zero amounts are deliberately outside normal ledger values.
 This experiment exercises a specific spending rule. It does not validate the
 whole protocol or establish safety for deployment.
 
+The control deliberately tightens the local source at
+`julc-cip113/onchain/src/main/java/com/bloxbean/julc/cip113/onchain/RegistrySpend.java`
+(SHA-256 `24130720b6b77595e7104ba5db36dab77957377a4e892af5c68bc3cc17e5858a`).
+That version reads the first datum field and checks mint policy presence.
+The fixture additionally enforces purpose, datum and credential shape and a
+nonzero amount. The optimized version is checked against this stricter
+control. The silent fixtures have empty logs and only successes have cost limits.
+
 ## JuLC optimization
 
 LeanRegistrySpend registers only a spending handler. The dispatcher rejects

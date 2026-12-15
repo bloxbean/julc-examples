@@ -5,7 +5,8 @@ import org.julclang.ledger.ScriptContext;
 import org.julclang.ledger.TxInfo;
 import org.julclang.stdlib.annotation.Entrypoint;
 import org.julclang.stdlib.annotation.Param;
-import org.julclang.stdlib.annotation.SpendingValidator;
+import org.julclang.stdlib.annotation.MultiValidator;
+import org.julclang.stdlib.annotation.Purpose;
 import org.julclang.stdlib.lib.ContextsLib;
 
 /**
@@ -16,13 +17,13 @@ import org.julclang.stdlib.lib.ContextsLib;
  * <p>
  * Based on: cardano-template-and-ecosystem-monitoring/simple-transfer
  */
-@SpendingValidator
+@MultiValidator
 public class AlignedSimpleTransfer {
 
     @Param
     static byte[] receiver;
 
-    @Entrypoint
+    @Entrypoint(purpose = Purpose.SPEND)
     public static boolean validate(PlutusData redeemer, ScriptContext ctx) {
         TxInfo txInfo = ctx.txInfo();
         return ContextsLib.signedBy(txInfo, receiver);

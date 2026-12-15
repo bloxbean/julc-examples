@@ -18,7 +18,7 @@ class FoundationCostTest {
 
     @Test
     void proxy() throws IOException {
-        compare("Proxy", "proxy-cost.tsv", 47, 11);
+        compare("Proxy", "proxy-cost.tsv", 47, 10);
     }
 
     private void compare(String kind, String extra, int total, int accepted) throws IOException {
@@ -31,7 +31,12 @@ class FoundationCostTest {
                 rows.add(String.join("\t", cells[2], cells[3], cells[5], cells[6]));
             }
         }
-        rows.addAll(Files.readAllLines(root.resolve(extra)).stream().skip(1).toList());
+        for (var row : Files.readAllLines(root.resolve(extra)).stream().skip(1).toList()) {
+            var cells = row.split("\t", -1);
+            assertEquals(7, cells.length);
+            assertEquals("Aligned" + kind, cells[0]);
+            rows.add(String.join("\t", cells[2], cells[3], cells[5], cells[6]));
+        }
         ValidatorCostChecks.compare(root.resolve("Aligned" + kind + ".java.txt"),
                 root.resolve("Lean" + kind + ".java.txt"), rows, total, accepted);
     }

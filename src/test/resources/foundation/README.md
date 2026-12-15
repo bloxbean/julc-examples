@@ -70,11 +70,14 @@ Neither belongs in an equivalent-script size comparison.
 
 ## Additional lookup comparisons
 
-Three further candidates add 27 comparisons to the above suite. Each uses the
+Three further candidates add 32 comparisons to the above suite. Each uses the
 same reference as its earlier control. Their scope is canonical ledger data.
 
 * AlignedSimpleTransfer uses the spending entry point with an ignored redeemer
-  and no datum parameter. This is specific to a signer check that ignores the
+  and no datum parameter. A SPEND-only dispatcher rejects all five other
+  purposes even with the receiver signature. On JuLC pre21 this costs 200
+  applied FLAT bytes. The former 174-byte fixture omitted this check.
+  This is specific to a signer check that ignores the
   datum. It gives no evidence for eliding validation of a typed datum.
 * AlignedProductKeys checks one policy with one entry directly and shares the
   quantity lookup across inputs and outputs. This assumes a canonical mint with
@@ -87,6 +90,19 @@ same reference as its earlier control. Their scope is canonical ledger data.
 
 These are opt-in source variants. In particular, the first-output rule in the
 anonymous data mint is a business-rule difference from searching for any match.
+
+## Limits of the candidates
+
+The main file has 242 rows. The 54 supplemental rows retain both decisions.
+Three proxy probes still differ (init-two-units, init-same-script-dust and
+update-two-units). JuLC rejects all three. The candidates are test fixtures.
+Reviewer mutation tests also found differences outside the pinned rows.
+
+* Auction can accept a duplicated item output or an added stake credential.
+* Bet can accept an extra output when announcing the winner.
+* Identity can accept an extra output or own-input token when adding a delegate.
+* Proxy compares payment hashes without distinguishing key and script credentials
+  and can accept a changed stake credential on update.
 
 ## JuLC cost checks
 
@@ -108,7 +124,9 @@ signature. For every output to a different full address, all non-ADA entries
 must match both keys. The 21 cases include 11 successes.
 
 LeanProxy reuses the resolved input and checks typed signer and withdrawal
-membership. Init counts unit entries, checks the state name and requires
-exactly one output with the payment hash. Other names with non-unit quantities
-do not increment the control's count. Update and delegation take the first
-qualifying output or reference. The 47 cases include 11 successes.
+membership. Init requires exactly one name under the policy, the state token at quantity one, and
+exactly one output with the payment hash. The shipped CfProxyValidator and both fixtures now reject extra names even for non-unit quantities or burns. Recompiling changes the proxy hash. Existing deployments retain the old behavior. Update and delegation take the first
+qualifying output or reference. The 47 cases include 10 successes.
+
+These fixtures emit no traces. Empty-log checks catch new logging. The cost
+limits apply only to successes and can depend on the compiler version.

@@ -7,6 +7,7 @@ import org.julclang.core.Program;
 import org.julclang.core.Term;
 import org.julclang.core.cbor.PlutusDataCborDecoder;
 import org.julclang.core.flat.UplcFlatDecoder;
+import org.julclang.core.flat.UplcFlatEncoder;
 import org.julclang.stdlib.StdlibRegistry;
 import org.julclang.vm.EvalResult;
 import org.julclang.vm.JulcVm;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -72,7 +74,11 @@ class FoundationReplayTest {
         var sources = new HashMap<String, Program>();
         var references = new HashMap<String, Program>();
         var scenarios = new HashSet<String>();
-        for (String row : Files.readAllLines(ROOT.resolve("vectors.tsv")).stream().skip(1).toList()) {
+        var rows = new ArrayList<String>();
+        for (var file : List.of("vectors.tsv", "transfer-cost.tsv", "proxy-cost.tsv")) {
+            rows.addAll(Files.readAllLines(ROOT.resolve(file)).stream().skip(1).toList());
+        }
+        for (String row : rows) {
             String[] cells = row.split("\t", -1);
             assertEquals(7, cells.length);
             String name = cells[0], reference = cells[1], label = name + " " + cells[2];
@@ -90,8 +96,14 @@ class FoundationReplayTest {
             boolean expected = decision(cells[4]);
             assertEquals(expected, accepts(vm, references.get(reference), args, ctx, label), label + " reference drift");
             boolean actual = accepts(vm, sources.get(name), params, ctx, label);
-            // Existing differences may converge. A new disagreement or any candidate mismatch fails.
-            if (name.startsWith("Aligned") || decision(cells[3]) == expected) {
+            if (name.equals("AlignedSimpleTransfer") && actual) {
+                System.out.println("Simple transfer applied FLAT bytes " +
+                        UplcFlatEncoder.encodeProgram(sources.get(name).applyParams(params)).length);
+            }
+            // Pin both decisions for candidates. Original examples may converge.
+            if (name.startsWith("Aligned")) {
+                assertEquals(decision(cells[3]), actual, label);
+            } else if (decision(cells[3]) == expected) {
                 assertEquals(expected, actual, label);
             } else {
                 System.out.println(label + (actual == expected ? " now agrees" : " still differs"));
@@ -99,6 +111,6 @@ class FoundationReplayTest {
         }
         assertEquals(19, references.size());
         assertEquals(35, sources.size());
-        assertEquals(237, scenarios.size());
+        assertEquals(296, scenarios.size());
     }
 }

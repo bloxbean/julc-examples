@@ -36,12 +36,15 @@ def context(inputs, outputs, signers, purpose, action=c(0), refs=(), withdrawals
     return c(0, tx, action, purpose)
 
 
-def emit(label, expected, params, ctx):
-    rows.append([label, str(expected).lower(), ','.join(map(encode, params)), encode(ctx)])
+def emit(kind, label, expected, params, ctx, reference=None):
+    if reference is None:
+        reference = expected
+    rows.append(['Aligned' + kind, 'Cf' + kind + 'Validator', label, str(expected).lower(),
+                 str(reference).lower(), ','.join(map(encode, params)), encode(ctx)])
 
 
 def write(name):
-    header = 'scenario\tjulc\tparameters\tcontext\n'
+    header = 'source\treference\tscenario\tjulc\taiken\tparameters\tcontext\n'
     Path(__file__).with_name(name + '-cost.tsv').write_text(header + ''.join('\t'.join(row) + '\n' for row in rows))
     rows.clear()
 
@@ -57,7 +60,7 @@ def transfer(label, ok, assets=target, outs=(paid,), sig=(owner,), before=(), af
              datum=None, purpose=None, missing=False):
     inputs = [*before] + ([] if missing else [c(0, own, output(assets, datum=datum))]) + [*after]
     spend = c(1, own, c(1) if datum is None else c(0, datum))
-    emit(label, ok, [owner, policy, b'x'],
+    emit('TokenTransfer', label, ok, [owner, policy, b'x'],
          context(inputs, outs, sig, purpose or spend))
 
 
@@ -91,12 +94,12 @@ state_ref = c(0, c(0, bytes([7]) * 32, 0), state)
 withdraw = {c(1, pointer): 0}
 
 
-def proxy(label, ok, ctx):
-    emit(label, ok, [txid, index], ctx)
+def proxy(label, ok, ctx, reference=None):
+    emit('Proxy', label, ok, [txid, index], ctx, reference)
 
 
-def init(label, ok, inputs=(seed_input,), outs=(state,), sig=(owner,), mint=unit):
-    proxy('init-' + label, ok, context(inputs, outs, sig, c(0, policy), c(1), mint=mint))
+def init(label, ok, inputs=(seed_input,), outs=(state,), sig=(owner,), mint=unit, reference=None):
+    proxy('init-' + label, ok, context(inputs, outs, sig, c(0, policy), c(1), mint=mint), reference)
 
 
 init('late', True, [*padding, seed_input], [plain] * 8 + [state])
@@ -110,13 +113,13 @@ init('duplicate-output', False, outs=[state, state])
 init('absent-output', False, outs=[plain])
 init('second-one', False, mint={policy: {b'a': 1, token: 1}})
 init('other-policy', True, mint={**unit, **unrelated})
-init('two-units', False, mint=double, outs=[output(double, datum=datum)])
-init('same-script-dust', False, outs=[output(), state])
-init('second-two', True, mint={policy: {b'a': 2, token: 1}})
+init('two-units', False, mint=double, outs=[output(double, datum=datum)], reference=True)
+init('same-script-dust', False, outs=[output(), state], reference=True)
+init('second-two', False, mint={policy: {b'a': 2, token: 1}}, reference=False)
 
 
-def update(label, ok, outs=(rotated,), sig=(owner, other), source=state):
-    proxy('update-' + label, ok, context([c(0, own, source)], outs, sig, c(1, own, c(0, datum)), c(1)))
+def update(label, ok, outs=(rotated,), sig=(owner, other), source=state, reference=None):
+    proxy('update-' + label, ok, context([c(0, own, source)], outs, sig, c(1, own, c(0, datum)), c(1)), reference)
 
 
 update('rotate', True)
@@ -127,7 +130,7 @@ update('first-match', False, outs=[rotated, state], sig=[owner])
 update('absent', False, outs=[plain])
 update('no-inline', False, outs=[output(unit)])
 update('missing-owner', False, outs=[output(unit, datum=c(0, foreign))])
-update('two-units', False, source=output(double, datum=datum))
+update('two-units', False, source=output(double, datum=datum), reference=True)
 
 
 def delegate(label, ok, minting, refs=(state_ref,), withdrawals=withdraw,

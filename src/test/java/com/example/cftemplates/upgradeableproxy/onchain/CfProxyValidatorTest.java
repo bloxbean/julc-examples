@@ -7,6 +7,8 @@ import org.julclang.testkit.TestDataBuilder;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -84,8 +86,9 @@ class CfProxyValidatorTest extends ContractTest {
     @Nested
     class MintInitTests {
 
-        @Test
-        void init_seedConsumed_stateTokenMinted_ownerSigns_passes() throws Exception {
+        @ParameterizedTest
+        @ValueSource(ints = {0, 1, 2, -1})
+        void initAcceptsOnlyTheStateToken(int extraAmount) throws Exception {
             var compiled = compileValidator(CfProxyValidator.class);
             var program = compiled.program()
                     .applyParams(
@@ -108,6 +111,11 @@ class CfProxyValidatorTest extends ContractTest {
             // Mint exactly 1 state token
             var mintValue = Value.singleton(policyId, new TokenName(STATE_TOKEN_NAME), BigInteger.ONE);
 
+            if (extraAmount != 0) {
+                mintValue = mintValue.merge(Value.singleton(policyId, new TokenName(new byte[]{7}),
+                        BigInteger.valueOf(extraAmount)));
+            }
+
             // Output to own script address with state token and ProxyDatum
             var datum = proxyDatum(SCRIPT_POINTER, OWNER);
             var outputValue = Value.lovelace(BigInteger.valueOf(2_000_000))
@@ -126,8 +134,12 @@ class CfProxyValidatorTest extends ContractTest {
                     .buildPlutusData();
 
             var result = evaluate(program, ctx);
-            assertSuccess(result);
-            logBudget("init_seedConsumed_stateTokenMinted_ownerSigns_passes", result);
+            if (extraAmount == 0) {
+                assertSuccess(result);
+                logBudget("init_seedConsumed_stateTokenMinted_ownerSigns_passes", result);
+            } else {
+                assertFailure(result);
+            }
         }
 
         @Test

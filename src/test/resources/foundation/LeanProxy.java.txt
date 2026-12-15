@@ -80,7 +80,7 @@ public class LeanProxy {
         if (!txInfo.inputs().any(i -> Builtins.equalsData(i.outRef(), seed))) return false;
         var policy = Builtins.bData(policyBytes);
         var tokens = ValuesLib._tokensOf(Builtins.unMapData(txInfo.mint()), policy);
-        if (!validMint(Builtins.unMapData(tokens), Builtins.bData(stateTokenName), false)) return false;
+        if (!validMint(Builtins.unMapData(tokens), Builtins.bData(stateTokenName))) return false;
 
         // Count every matching payment hash, even on outputs without the policy.
         var outputs = txInfo.outputs().filter(o -> Builtins.equalsByteString(
@@ -92,16 +92,11 @@ public class LeanProxy {
         return signed(txInfo, datum.scriptOwner());
     }
 
-    // found means that the first state entry had quantity one. Fail on any other
-    // unit entry. Other names with non-unit quantities do not affect the original count.
-    static boolean validMint(PlutusData entries, PlutusData name, boolean found) {
-        if (Builtins.nullList(entries)) return found;
+    static boolean validMint(PlutusData entries, PlutusData name) {
+        if (Builtins.nullList(entries) || !Builtins.nullList(Builtins.tailList(entries))) return false;
         var pair = Builtins.headList(entries);
-        boolean sameName = Builtins.equalsData(Builtins.fstPair(pair), name);
-        boolean one = Builtins.unIData(Builtins.sndPair(pair)).equals(BigInteger.ONE);
-        if (one && (found || !sameName)) return false;
-        if (!found && sameName && !one) return false;
-        return validMint(Builtins.tailList(entries), name, found || one);
+        return Builtins.equalsData(Builtins.fstPair(pair), name)
+                && Builtins.unIData(Builtins.sndPair(pair)).equals(BigInteger.ONE);
     }
 
     static BigInteger amount(Value value, byte[] policy, byte[] name) {

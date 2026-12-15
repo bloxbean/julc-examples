@@ -81,6 +81,7 @@ public final class ValidatorCostChecks {
             var result = evaluate(vm, candidate, params, ctx, label);
             assertEquals(expected, old instanceof EvalResult.Success, label + " control");
             assertEquals(expected, result instanceof EvalResult.Success, label + " candidate");
+            assertEquals(List.of(), old.traces(), label);
             assertEquals(old.traces(), result.traces(), label);
             int oldSize = UplcFlatEncoder.encodeProgram(baseline.applyParams(params)).length;
             int size = UplcFlatEncoder.encodeProgram(candidate.applyParams(params)).length;

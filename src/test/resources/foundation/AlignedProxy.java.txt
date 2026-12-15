@@ -83,9 +83,10 @@ public class AlignedProxy {
         BigInteger mintedQty = ValuesLib.assetOf(txInfo.mint(), policyBytes, stateTokenName);
         boolean validMint = mintedQty.compareTo(BigInteger.ONE) == 0;
 
-        // Only 1 token type minted under this policy
-        BigInteger tokenCount = ValuesLib.countTokensWithQty(txInfo.mint(), policyBytes, BigInteger.ONE);
-        boolean singleToken = tokenCount.compareTo(BigInteger.ONE) == 0;
+        // Count names, including entries with a quantity other than one.
+        var tokens = ValuesLib._tokensOf(Builtins.unMapData(txInfo.mint()), Builtins.bData(policyBytes));
+        var entries = Builtins.unMapData(tokens);
+        boolean singleToken = !Builtins.nullList(entries) && Builtins.nullList(Builtins.tailList(entries));
 
         // Find output to own script with state token
         TxOut stateOutput = OutputLib.findOutputWithToken(txInfo.outputs(), policyBytes, policyBytes, stateTokenName);

@@ -1,0 +1,72 @@
+// Benchmark-only alignment with the current Foundation rules.
+package bench.example.cftemplates.tokentransfer.onchain;
+
+import org.julclang.core.PlutusData;
+import org.julclang.core.types.JulcList;
+import org.julclang.ledger.*;
+import org.julclang.stdlib.Builtins;
+import org.julclang.stdlib.annotation.Entrypoint;
+import org.julclang.stdlib.annotation.MultiValidator;
+import org.julclang.stdlib.annotation.Param;
+import org.julclang.stdlib.annotation.Purpose;
+import org.julclang.core.types.AssetEntry;
+import org.julclang.stdlib.lib.ContextsLib;
+import org.julclang.stdlib.lib.ValuesLib;
+
+import java.math.BigInteger;
+import java.util.Optional;
+
+@MultiValidator
+public class AlignedTokenTransfer {
+
+    @Param static byte[] receiver;
+    @Param static byte[] policy;
+    @Param static byte[] assetName;
+
+    @Entrypoint(purpose = Purpose.SPEND)
+    public static boolean validate(Optional<PlutusData> datum, PlutusData redeemer, ScriptContext ctx) {
+        TxInfo txInfo = ctx.txInfo();
+        TxOut ownInput = ContextsLib.findOwnInput(ctx).get().resolved();
+        Value inputValue = ownInput.value();
+
+        boolean hasPolicy = ValuesLib.containsPolicy(inputValue, policy);
+        if (!hasPolicy) {
+            return true;
+        }
+
+        boolean hasAsset = ValuesLib.flattenTyped(inputValue).any(t -> Builtins.equalsByteString(t.policyId(), policy)
+            && Builtins.equalsByteString(t.tokenName(), assetName));
+        boolean receiverSigned = ContextsLib.signedBy(txInfo, receiver);
+        boolean noLeaks = checkNoTokenLeaks(txInfo.outputs(), ownInput.address());
+
+        return hasAsset && receiverSigned && noLeaks;
+    }
+
+    static boolean checkNoTokenLeaks(JulcList<TxOut> outputs, Address scriptAddress) {
+        boolean clean = true;
+        for (var output : outputs) {
+            if (!Builtins.equalsData(output.address(), scriptAddress)) {
+
+                if (hasNonAdaTokens(output)) {
+                    clean = false;
+                    break;
+                }
+            }
+        }
+        return clean;
+    }
+
+    static boolean hasNonAdaTokens(TxOut output) {
+        boolean found = false;
+        for (AssetEntry asset : ValuesLib.flattenTyped(output.value())) {
+            if (!Builtins.equalsByteString(asset.policyId(), Builtins.emptyByteString())
+                    && (!Builtins.equalsByteString(asset.policyId(), policy)
+                    || !Builtins.equalsByteString(asset.tokenName(), assetName))) {
+                found = true;
+                break;
+            }
+        }
+        return found;
+    }
+
+}

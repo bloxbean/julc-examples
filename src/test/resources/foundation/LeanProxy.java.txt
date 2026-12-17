@@ -1,0 +1,195 @@
+package com.example.cftemplates.upgradeableproxy.onchain;
+
+import org.julclang.core.PlutusData;
+import org.julclang.core.types.JulcList;
+import org.julclang.ledger.*;
+import org.julclang.stdlib.Builtins;
+import org.julclang.stdlib.annotation.Entrypoint;
+import org.julclang.stdlib.annotation.MultiValidator;
+import org.julclang.stdlib.annotation.Param;
+import org.julclang.stdlib.annotation.Purpose;
+import org.julclang.stdlib.lib.*;
+
+import java.math.BigInteger;
+import java.util.Optional;
+
+/**
+ * Benchmark only. Upgradeable proxy validator — state token pattern with withdrawal delegation.
+ * <p>
+ * MINT INIT: One-shot state token creation. Name = sha3_256(txHash || indexString).
+ *   Output to own script with ProxyDatum (script pointer + owner).
+ * MINT ProxyMint: Non-state-token minting. Delegates to script logic via withdrawal.
+ *   Reference input must have state token. Withdrawal from script_pointer must exist.
+ * <p>
+ * SPEND Update: Update the state token's datum (change script pointer or owner).
+ *   State token must be in this input. Old owner signs. Both sign if owner changes.
+ * SPEND ProxySpend: Regular spending. Delegates to script logic via withdrawal.
+ *   State token must NOT be in this input. Reference input with state token required.
+ * <p>
+ * Based on: cardano-template-and-ecosystem-monitoring/upgradable-proxy
+ * <p>
+ * The redeemer order matches the JuLC control.
+ */
+@MultiValidator
+public class LeanProxy {
+
+    @Param static byte[] seedTxHash;
+    @Param static BigInteger seedIndex;
+
+    public record ProxyDatum(byte[] scriptPointer, byte[] scriptOwner) {}
+
+    public sealed interface ProxyMintAction permits ProxyMint, Init {}
+    public record ProxyMint() implements ProxyMintAction {}
+    public record Init() implements ProxyMintAction {}
+
+    public sealed interface ProxySpendAction permits ProxySpend, Update {}
+    public record ProxySpend() implements ProxySpendAction {}
+    public record Update() implements ProxySpendAction {}
+
+    @Entrypoint(purpose = Purpose.MINT)
+    public static boolean mint(ProxyMintAction redeemer, ScriptContext ctx) {
+        TxInfo txInfo = ctx.txInfo();
+        ScriptInfo.MintingScript mintInfo = (ScriptInfo.MintingScript) ctx.scriptInfo();
+        byte[] policyBytes = mintInfo.policyId().hash();
+        byte[] stateTokenName = computeStateTokenName();
+
+        return switch (redeemer) {
+            case Init i -> handleInit(txInfo, policyBytes, stateTokenName);
+            case ProxyMint pm -> handleProxyMint(txInfo, policyBytes, stateTokenName);
+        };
+    }
+
+    @Entrypoint(purpose = Purpose.SPEND)
+    public static boolean spend(Optional<PlutusData> datum, ProxySpendAction redeemer, ScriptContext ctx) {
+        TxInfo txInfo = ctx.txInfo();
+
+        TxOut ownInput = ContextsLib.findOwnInput(ctx).get().resolved();
+        byte[] ownHash = AddressLib.credentialHash(ownInput.address());
+        byte[] stateTokenName = computeStateTokenName();
+
+        return switch (redeemer) {
+            case Update u -> handleUpdate(txInfo, ownInput, ownHash, stateTokenName);
+            case ProxySpend ps -> handleProxySpend(txInfo, ownInput, ownHash, stateTokenName);
+        };
+    }
+
+    // --- Mint handlers ---
+
+    static boolean handleInit(TxInfo txInfo, byte[] policyBytes, byte[] stateTokenName) {
+        var seed = new TxOutRef(new TxId(seedTxHash), seedIndex);
+        if (!txInfo.inputs().any(i -> Builtins.equalsData(i.outRef(), seed))) return false;
+        var policy = Builtins.bData(policyBytes);
+        var tokens = ValuesLib._tokensOf(Builtins.unMapData(txInfo.mint()), policy);
+        if (!validMint(Builtins.unMapData(tokens), Builtins.bData(stateTokenName))) return false;
+
+        // Count every matching payment hash, even on outputs without the policy.
+        var outputs = txInfo.outputs().filter(o -> Builtins.equalsByteString(
+                AddressLib.credentialHash(o.address()), policyBytes));
+        if (outputs.isEmpty() || !outputs.tail().isEmpty()) return false;
+        var output = outputs.head();
+        if (amount(output.value(), policyBytes, stateTokenName).compareTo(BigInteger.ZERO) <= 0) return false;
+        ProxyDatum datum = (ProxyDatum)(Object) OutputLib.getInlineDatum(output);
+        return signed(txInfo, datum.scriptOwner());
+    }
+
+    static boolean validMint(PlutusData entries, PlutusData name) {
+        if (Builtins.nullList(entries) || !Builtins.nullList(Builtins.tailList(entries))) return false;
+        var pair = Builtins.headList(entries);
+        return Builtins.equalsData(Builtins.fstPair(pair), name)
+                && Builtins.unIData(Builtins.sndPair(pair)).equals(BigInteger.ONE);
+    }
+
+    static BigInteger amount(Value value, byte[] policy, byte[] name) {
+        return value.assetOf(new PolicyId(policy), new TokenName(name));
+    }
+
+    static boolean signed(TxInfo tx, byte[] hash) {
+        return tx.signatories().contains(new PubKeyHash(hash));
+    }
+
+    static boolean handleProxyMint(TxInfo txInfo, byte[] policyBytes, byte[] stateTokenName) {
+        // State token must NOT be minted
+        BigInteger stateTokenMinted = amount(txInfo.mint(), policyBytes, stateTokenName);
+        boolean notMintingState = stateTokenMinted.compareTo(BigInteger.ZERO) == 0;
+
+        // Reference input with state token at own script
+        ProxyDatum proxyDatum = findStateTokenInRefInputs(txInfo.referenceInputs(), policyBytes, stateTokenName);
+
+        // Withdrawal from script_pointer must exist
+        boolean hasWithdrawal = withdrawalFromScriptExists(txInfo, proxyDatum.scriptPointer());
+
+        return notMintingState && hasWithdrawal;
+    }
+
+    // --- Spend handlers ---
+
+    static boolean handleUpdate(TxInfo txInfo, TxOut ownInput, byte[] policyBytes, byte[] stateTokenName) {
+        // State token must be in this input
+        BigInteger stateQty = amount(ownInput.value(), policyBytes, stateTokenName);
+        if (stateQty.compareTo(BigInteger.ONE) != 0) return false;
+
+        // Find output with state token at own script
+        TxOut stateOutput = stateOutput(txInfo.outputs(), policyBytes, stateTokenName);
+
+        // Extract old and new datum
+        PlutusData oldDatumData = OutputLib.getInlineDatum(ownInput);
+        ProxyDatum oldDatum = (ProxyDatum)(Object) oldDatumData;
+
+        PlutusData newDatumData = OutputLib.getInlineDatum(stateOutput);
+        ProxyDatum newDatum = (ProxyDatum)(Object) newDatumData;
+
+        // Old owner must sign
+        boolean oldOwnerSigned = signed(txInfo, oldDatum.scriptOwner());
+
+        // If owner changed, new owner must also sign
+        boolean ownerChangeOk = Builtins.equalsByteString(oldDatum.scriptOwner(), newDatum.scriptOwner())
+                || signed(txInfo, newDatum.scriptOwner());
+
+        return oldOwnerSigned && ownerChangeOk;
+    }
+
+    static boolean handleProxySpend(TxInfo txInfo, TxOut ownInput, byte[] policyBytes, byte[] stateTokenName) {
+        // State token must NOT be in this input
+        BigInteger stateQty = amount(ownInput.value(), policyBytes, stateTokenName);
+        boolean notStateToken = stateQty.compareTo(BigInteger.ZERO) == 0;
+
+        // Reference input with state token at own script
+        ProxyDatum proxyDatum = findStateTokenInRefInputs(txInfo.referenceInputs(), policyBytes, stateTokenName);
+
+        // Withdrawal from script_pointer must exist
+        boolean hasWithdrawal = withdrawalFromScriptExists(txInfo, proxyDatum.scriptPointer());
+
+        return notStateToken && hasWithdrawal;
+    }
+
+    // --- Helpers ---
+
+    static byte[] computeStateTokenName() {
+        byte[] indexStr = ByteStringLib.intToDecimalString(seedIndex);
+        byte[] combined = Builtins.appendByteString(seedTxHash, indexStr);
+        return CryptoLib.sha3_256(combined);
+    }
+
+    // Preserve first-match selection. A later valid datum cannot rescue the first.
+    static TxOut stateOutput(JulcList<TxOut> outputs, byte[] policy, byte[] name) {
+        if (outputs.isEmpty()) Builtins.error();
+        var output = outputs.head();
+        if (Builtins.equalsByteString(AddressLib.credentialHash(output.address()), policy)
+                && amount(output.value(), policy, name).compareTo(BigInteger.ZERO) > 0) return output;
+        return stateOutput(outputs.tail(), policy, name);
+    }
+
+    static ProxyDatum findStateTokenInRefInputs(JulcList<TxInInfo> refs, byte[] policy, byte[] name) {
+        if (refs.isEmpty()) Builtins.error();
+        var output = refs.head().resolved();
+        if (Builtins.equalsByteString(AddressLib.credentialHash(output.address()), policy)
+                && amount(output.value(), policy, name).equals(BigInteger.ONE)) {
+            return (ProxyDatum)(Object) OutputLib.getInlineDatum(output);
+        }
+        return findStateTokenInRefInputs(refs.tail(), policy, name);
+    }
+
+    static boolean withdrawalFromScriptExists(TxInfo txInfo, byte[] scriptHash) {
+        return txInfo.withdrawals().containsKey(new Credential.ScriptCredential(new ScriptHash(scriptHash)));
+    }
+}

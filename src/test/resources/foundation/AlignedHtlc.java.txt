@@ -1,0 +1,58 @@
+// Benchmark-only alignment with the current Foundation rules.
+package bench.example.cftemplates.htlc.onchain;
+
+import org.julclang.ledger.ScriptContext;
+import org.julclang.ledger.IntervalBoundType;
+import org.julclang.ledger.TxInfo;
+import org.julclang.stdlib.annotation.Entrypoint;
+import org.julclang.stdlib.annotation.Param;
+import org.julclang.stdlib.annotation.SpendingValidator;
+import org.julclang.stdlib.lib.ContextsLib;
+import org.julclang.stdlib.lib.CryptoLib;
+
+import java.math.BigInteger;
+import java.util.Optional;
+
+import org.julclang.core.PlutusData;
+import org.julclang.stdlib.Builtins;
+
+@SpendingValidator
+public class AlignedHtlc {
+
+    @Param
+    static byte[] secretHash;
+
+    @Param
+    static BigInteger expiration;
+
+    @Param
+    static byte[] owner;
+
+    public sealed interface HtlcAction permits Guess, Withdraw {}
+    public record Guess(byte[] answer) implements HtlcAction {}
+    public record Withdraw() implements HtlcAction {}
+
+    @Entrypoint
+    public static boolean validate(Optional<PlutusData> datum, HtlcAction redeemer, ScriptContext ctx) {
+        TxInfo txInfo = ctx.txInfo();
+        return switch (redeemer) {
+            case Guess g -> validateGuess(g, txInfo);
+            case Withdraw w -> validateWithdraw(txInfo);
+        };
+    }
+
+    static boolean validateGuess(Guess guess, TxInfo txInfo) {
+        boolean hashMatches = Builtins.equalsByteString(CryptoLib.sha2_256(guess.answer()), secretHash);
+        return hashMatches;
+    }
+
+    static boolean validateWithdraw(TxInfo txInfo) {
+        boolean ownerSigned = ContextsLib.signedBy(txInfo, owner);
+        var lower = txInfo.validRange().from();
+        boolean afterExpiration = switch (lower.boundType()) {
+            case IntervalBoundType.Finite f -> lower.isInclusive() ? f.time().compareTo(expiration) > 0 : f.time().compareTo(expiration) >= 0;
+            default -> false;
+        };
+        return ownerSigned && afterExpiration;
+    }
+}

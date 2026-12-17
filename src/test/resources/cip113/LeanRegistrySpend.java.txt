@@ -1,0 +1,67 @@
+import org.julclang.core.PlutusData;
+import org.julclang.core.types.JulcList;
+import org.julclang.ledger.PolicyId;
+import org.julclang.ledger.ScriptContext;
+import org.julclang.ledger.TxInInfo;
+import org.julclang.stdlib.Builtins;
+import org.julclang.stdlib.annotation.Entrypoint;
+import org.julclang.stdlib.annotation.MultiValidator;
+import org.julclang.stdlib.annotation.Param;
+import org.julclang.stdlib.annotation.Purpose;
+import org.julclang.stdlib.lib.OutputLib;
+
+import java.math.BigInteger;
+
+// JuLC benchmark candidate. Do not deploy.
+// Only the spending arm is registered. All other purposes fail at dispatch.
+@MultiValidator
+public class LeanRegistrySpend {
+    @Param static PolicyId protocol;
+
+    @Entrypoint(purpose = Purpose.SPEND)
+    public static boolean validate(PlutusData redeemer, ScriptContext ctx) {
+        var tx = ctx.txInfo();
+        var datum = firstParams(tx.referenceInputs(), protocol);
+        if (!validParams(datum)) return false;
+        var registry = Builtins.headList(Builtins.constrFields(datum));
+        return hasMint(Builtins.unMapData(tx.mint()), registry);
+    }
+
+    // Select the first matching reference before reading its inline datum.
+    // A malformed first match cannot be rescued by a later reference.
+    static PlutusData firstParams(JulcList<TxInInfo> refs, PolicyId policy) {
+        if (refs.isEmpty()) Builtins.error();
+        var output = refs.head().resolved();
+        if (output.value().containsPolicy(policy)) return OutputLib.getInlineDatum(output);
+        return firstParams(refs.tail(), policy);
+    }
+
+    // Look for any nonzero quantity, including burns. Different names may cancel in aggregate.
+    static boolean hasMint(PlutusData policies, PlutusData registry) {
+        if (Builtins.nullList(policies)) return false;
+        var pair = Builtins.headList(policies);
+        if (Builtins.equalsData(Builtins.fstPair(pair), registry)
+                && nonzero(Builtins.unMapData(Builtins.sndPair(pair)))) return true;
+        return hasMint(Builtins.tailList(policies), registry);
+    }
+
+    static boolean nonzero(PlutusData tokens) {
+        if (Builtins.nullList(tokens)) return false;
+        var amount = Builtins.unIData(Builtins.sndPair(Builtins.headList(tokens)));
+        return !amount.equals(BigInteger.ZERO) || nonzero(Builtins.tailList(tokens));
+    }
+
+    // Force both byte-string projections even when the credential is otherwise unused.
+    static boolean validParams(PlutusData datum) {
+        var f = Builtins.constrFields(datum);
+        var registry = Builtins.unBData(Builtins.headList(f));
+        var rest = Builtins.tailList(f);
+        var credential = Builtins.headList(rest);
+        var fields = Builtins.constrFields(credential);
+        var key = Builtins.unBData(Builtins.headList(fields));
+        return Builtins.constrTag(datum) == 0 && Builtins.nullList(Builtins.tailList(rest))
+            && (Builtins.constrTag(credential) == 0 || Builtins.constrTag(credential) == 1)
+            && Builtins.nullList(Builtins.tailList(fields))
+            && Builtins.equalsByteString(registry, registry) && Builtins.equalsByteString(key, key);
+    }
+}
